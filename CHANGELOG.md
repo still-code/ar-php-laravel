@@ -2,6 +2,16 @@
 
 All notable changes to `ar-php-laravel` will be documented in this file
 
+## 4.0.0 - 2026-11-29
+
+### What's Changed
+
+* Bump dependabot/fetch-metadata from 3.0.0 to 3.1.0 by @dependabot[bot] in https://github.com/still-code/ar-php-laravel/pull/57
+* Bump actions/checkout from 6 to 7 by @dependabot[bot] in https://github.com/still-code/ar-php-laravel/pull/58
+* Allow khaled.alshamaa/ar-php 7.x by @alkoumi in https://github.com/still-code/ar-php-laravel/pull/59
+
+**Full Changelog**: https://github.com/still-code/ar-php-laravel/compare/3.0.0...4.0.0
+
 ## 3.0.0 - 2026-04-07
 
 ### What's Changed
