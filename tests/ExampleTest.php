@@ -3,6 +3,7 @@
 namespace StillCode\ArPhpLaravel\Tests;
 
 use Orchestra\Testbench\TestCase;
+use PHPUnit\Framework\Attributes\Test;
 use StillCode\ArPhpLaravel\ArPhpLaravelServiceProvider;
 
 class ExampleTest extends TestCase
@@ -12,8 +13,8 @@ class ExampleTest extends TestCase
         return [ArPhpLaravelServiceProvider::class];
     }
 
-    /** @test */
-    public function true_is_true()
+    #[Test]
+    public function true_is_true(): void
     {
         $this->assertTrue(true);
     }

@@ -3,26 +3,222 @@
 namespace StillCode\ArPhpLaravel;
 
 use ArPHP\I18N\Arabic;
+use InvalidArgumentException;
 
 class Macroables
 {
+    private const PLACEHOLDER_COLUMN = '__ar_php_col__';
+
     public static function setSearchWheres(mixed $query, string $search, string $field, string $mode = 'OR'): mixed
     {
-        $Arabic = new Arabic;
-        $Arabic->setQueryStrFields($field);
-        $setMode = ($mode === 'AND') ? 1 : 0;
-        $Arabic->setQueryMode($setMode);
-        $strCondition = $Arabic->arQueryWhereCondition($search);
+        $columns = self::parseAndWrapColumns($query, $field);
+        $terms = self::extractSearchTerms($search);
 
-        return $query->whereRaw($strCondition);
+        if ($terms === []) {
+            return $query;
+        }
+
+        $conditions = [];
+        $bindings = [];
+
+        foreach ($terms as $term) {
+            [$conditionSql, $conditionBindings] = self::buildTermCondition($columns, $term);
+            $conditions[] = $conditionSql;
+            array_push($bindings, ...$conditionBindings);
+        }
+
+        $glue = ($mode === 'AND') ? ') AND (' : ') OR (';
+        $sql = '('.implode($glue, $conditions).')';
+
+        return $query->whereRaw($sql, $bindings);
     }
 
     public static function setSearchOrder(mixed $query, string $search, string $field): mixed
     {
-        $Arabic = new Arabic;
-        $Arabic->setQueryStrFields($field);
-        $strCondition = $Arabic->arQueryOrderBy($search);
+        $columns = self::parseAndWrapColumns($query, $field);
+        $terms = self::extractSearchTerms($search);
 
-        return $query->orderByRaw($strCondition);
+        if ($terms === []) {
+            return $query;
+        }
+
+        $cases = [];
+        $bindings = [];
+
+        foreach ($terms as $term) {
+            [$conditionSql, $conditionBindings] = self::buildTermCondition($columns, $term);
+            $cases[] = 'CASE WHEN ('.$conditionSql.') THEN 1 ELSE 0 END';
+            array_push($bindings, ...$conditionBindings);
+        }
+
+        $sql = '(('.implode(') + (', $cases).')) DESC';
+
+        return $query->orderByRaw($sql, $bindings);
+    }
+
+    /**
+     * Validate and wrap comma-separated SQL column identifiers.
+     *
+     * @return list<string>
+     */
+    private static function parseAndWrapColumns(mixed $query, string $field): array
+    {
+        $rawColumns = array_filter(
+            array_map('trim', explode(',', $field)),
+            static fn (string $col): bool => $col !== ''
+        );
+
+        if ($rawColumns === []) {
+            throw new InvalidArgumentException('Search field must not be empty.');
+        }
+
+        $grammar = match (true) {
+            method_exists($query, 'getGrammar') => $query->getGrammar(),
+            method_exists($query, 'getQuery') && method_exists($query->getQuery(), 'getGrammar') => $query->getQuery()->getGrammar(),
+            default => null,
+        };
+        $wrapped = [];
+
+        foreach ($rawColumns as $column) {
+            if (! preg_match('/^[a-zA-Z_][a-zA-Z0-9_]*(\.[a-zA-Z_][a-zA-Z0-9_]*)?$/', $column)) {
+                throw new InvalidArgumentException("Invalid column name: {$column}");
+            }
+
+            $wrapped[] = $grammar !== null ? $grammar->wrap($column) : $column;
+        }
+
+        return $wrapped;
+    }
+
+    /**
+     * Split a search query into quoted phrases and Arabic-expanded word patterns.
+     *
+     * @return list<array{type: 'phrase', value: string}|array{type: 'word', like: string, regexp: string}>
+     */
+    private static function extractSearchTerms(string $search): array
+    {
+        $terms = [];
+        $remaining = $search;
+        $parts = explode('"', $search);
+
+        if (count($parts) > 2) {
+            $remaining = '';
+
+            foreach ($parts as $index => $part) {
+                if ($part === '') {
+                    continue;
+                }
+
+                if ($index % 2 === 0) {
+                    $remaining .= ' '.$part;
+                } else {
+                    $terms[] = [
+                        'type' => 'phrase',
+                        'value' => $part,
+                    ];
+                }
+            }
+        }
+
+        $remaining = trim($remaining);
+
+        if ($remaining === '') {
+            return $terms;
+        }
+
+        $words = preg_split('/\s+/u', $remaining, -1, PREG_SPLIT_NO_EMPTY);
+        if ($words === false) {
+            return $terms;
+        }
+
+        $arabic = new Arabic;
+        $arabic->setQueryStrFields(self::PLACEHOLDER_COLUMN);
+        $arabic->setQueryMode(0);
+
+        $exclude = ['(', ')', '[', ']', '{', '}', ',', ';', ':', '?', '!', '،', '؛', '؟'];
+
+        foreach ($words as $word) {
+            $cleaned = strtr($word, array_fill_keys($exclude, ''));
+            if ($cleaned === '') {
+                continue;
+            }
+
+            $patterns = self::extractWordPatterns($arabic, $cleaned);
+            if ($patterns !== null) {
+                $terms[] = [
+                    'type' => 'word',
+                    'like' => $patterns['like'],
+                    'regexp' => $patterns['regexp'],
+                ];
+            }
+        }
+
+        return $terms;
+    }
+
+    /**
+     * Extract the LIKE and REGEXP patterns generated by Ar-PHP for a single word.
+     *
+     * @return array{like: string, regexp: string}|null
+     */
+    private static function extractWordPatterns(Arabic $arabic, string $word): ?array
+    {
+        $raw = $arabic->arQueryWhereCondition($word);
+        $pattern = '/^\('.preg_quote(self::PLACEHOLDER_COLUMN, '/')." LIKE '%(.*)%' AND REGEXP '(.*)'\)$/s";
+
+        if (! preg_match($pattern, $raw, $matches)) {
+            return null;
+        }
+
+        return [
+            'like' => self::unescapeArPhpSql($matches[1]),
+            'regexp' => self::unescapeArPhpSql($matches[2]),
+        ];
+    }
+
+    /**
+     * Reverse the strtr() SQL escaping performed by Ar-PHP so values can be safely bound via PDO.
+     */
+    private static function unescapeArPhpSql(string $value): string
+    {
+        return strtr($value, [
+            '\\\\' => '\\',
+            '\\0' => "\x00",
+            '\\n' => "\n",
+            '\\r' => "\r",
+            "\\'" => "'",
+            '\\"' => '"',
+            '\\Z' => "\x1a",
+        ]);
+    }
+
+    /**
+     * Build a parameterized SQL condition and bindings for one term across all columns.
+     *
+     * @param  list<string>  $columns
+     * @param  array{type: 'phrase', value: string}|array{type: 'word', like: string, regexp: string}  $term
+     * @return array{0: string, 1: list<string>}
+     */
+    private static function buildTermCondition(array $columns, array $term): array
+    {
+        $clauses = [];
+        $bindings = [];
+
+        if ($term['type'] === 'phrase') {
+            foreach ($columns as $column) {
+                $clauses[] = "{$column} LIKE ?";
+                $bindings[] = $term['value'];
+            }
+
+            return [implode(' OR ', $clauses), $bindings];
+        }
+
+        foreach ($columns as $column) {
+            $clauses[] = "({$column} LIKE ? AND {$column} REGEXP ?)";
+            $bindings[] = '%'.$term['like'].'%';
+            $bindings[] = $term['regexp'];
+        }
+
+        return [implode(' OR ', $clauses), $bindings];
     }
 }
