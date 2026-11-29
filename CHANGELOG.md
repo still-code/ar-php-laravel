@@ -2,6 +2,15 @@
 
 All notable changes to `ar-php-laravel` will be documented in this file
 
+## 4.0.1 - 2026-11-29
+
+### What's Changed
+
+* Fix SQL injection in search macros, int2str options bug, and upgrade tooling by @atmonshi in https://github.com/still-code/ar-php-laravel/pull/60
+* Migrate test suite to Pest with 100% code coverage by @atmonshi in https://github.com/still-code/ar-php-laravel/pull/61
+
+**Full Changelog**: https://github.com/still-code/ar-php-laravel/compare/4.0.0...4.0.1
+
 ## 4.0.0 - 2026-11-29
 
 ### What's Changed
