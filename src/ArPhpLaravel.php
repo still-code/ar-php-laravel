@@ -18,13 +18,14 @@ class ArPhpLaravel
 
     public static function int2str(mixed $integer, int $numberFeminine = 1, int $numberFormat = 1, ?int $setNumberOrder = null): string
     {
-        self::Arabic()->setNumberFeminine($numberFeminine);
-        self::Arabic()->setNumberFormat($numberFormat);
+        $arabic = self::Arabic();
+        $arabic->setNumberFeminine($numberFeminine);
+        $arabic->setNumberFormat($numberFormat);
         if ($setNumberOrder !== null) {
-            self::Arabic()->setNumberOrder($setNumberOrder);
+            $arabic->setNumberOrder($setNumberOrder);
         }
 
-        return self::Arabic()->int2str($integer);
+        return $arabic->int2str($integer);
     }
 
     public static function str2int(mixed $number): int
@@ -35,9 +36,9 @@ class ArPhpLaravel
     public static function arSentiment(string $text): string
     {
         $result = self::Arabic()->arSentiment($text);
-        $score = (float) reset($result);
+        $isPositive = (bool) ($result['isPositive'] ?? false);
 
-        return ($score > 0)
+        return $isPositive
             ? __('arPhpLaravel::arPhpLaravel.positive')
             : __('arPhpLaravel::arPhpLaravel.negative');
     }

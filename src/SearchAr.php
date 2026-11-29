@@ -2,19 +2,10 @@
 
 namespace StillCode\ArPhpLaravel;
 
-use ArPHP\I18N\Arabic;
-
 trait SearchAr
 {
-    public function scopeSearchAr(mixed $query, string $field, string $search): mixed
+    public function scopeSearchAr(mixed $query, string $search, string $field, string $mode = 'OR'): mixed
     {
-        $Arabic = new Arabic;
-        $Arabic->setQueryStrFields($field);
-        $Arabic->setQueryMode(1);
-        $strCondition = $Arabic->arQueryWhereCondition($search);
-
-        $query->whereRaw($strCondition);
-
-        return $query;
+        return Macroables::setSearchWheres($query, $search, $field, $mode);
     }
 }
