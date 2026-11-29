@@ -1,224 +1,192 @@
 <?php
 
-namespace StillCode\ArPhpLaravel\Tests;
-
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
-use InvalidArgumentException;
-use Orchestra\Testbench\TestCase;
-use PHPUnit\Framework\Attributes\Test;
 use StillCode\ArPhpLaravel\ArPhpLaravel;
-use StillCode\ArPhpLaravel\ArPhpLaravelServiceProvider;
+use StillCode\ArPhpLaravel\ArPhpLaravelFacade;
+use StillCode\ArPhpLaravel\Macroables;
 use StillCode\ArPhpLaravel\SearchAr;
 
-class arPhpTest extends TestCase
-{
-    protected function getPackageProviders($app): array
+it('detects non-arabic text', function () {
+    expect(ArPhpLaravel::isArabic('Hello there'))->toBeFalse();
+});
+
+it('detects arabic text', function () {
+    expect(ArPhpLaravel::isArabic('مرحبا'))->toBeTrue();
+});
+
+it('converts numbers to arabic text', function () {
+    expect(ArPhpLaravel::int2str(123))->toBe('مئة وثلاثة وعشرون');
+});
+
+it('respects feminine, format, and order options in int2str', function () {
+    $masculine = ArPhpLaravel::int2str(3, 1);
+    $feminine = ArPhpLaravel::int2str(3, 2);
+    $ordinal = ArPhpLaravel::int2str(3, 1, 1, 2);
+
+    expect($masculine)
+        ->not->toBe($feminine)
+        ->not->toBe($ordinal);
+});
+
+it('returns empty string when int2str receives non-numeric text', function () {
+    expect(ArPhpLaravel::int2str('مئة و ثلاثة و عشرون'))->toBe('');
+});
+
+it('converts arabic text to integer', function () {
+    expect(ArPhpLaravel::str2int('مئة و ثلاثة و عشرون'))->toBe(123);
+});
+
+it('returns zero when str2int receives a number', function () {
+    expect(ArPhpLaravel::str2int(123))->toBe(0);
+});
+
+it('checks if a name is not female', function () {
+    expect(ArPhpLaravel::isFemale('محمد'))->toBeFalse();
+});
+
+it('checks if a name is female', function () {
+    expect(ArPhpLaravel::isFemale('خديجة'))->toBeTrue();
+});
+
+it('guesses male gender', function () {
+    expect(ArPhpLaravel::guessGender('محمد'))->toBe('Male');
+});
+
+it('guesses female gender', function () {
+    expect(ArPhpLaravel::guessGender('خديجة'))->toBe('Female');
+});
+
+it('converts money to arabic text', function () {
+    expect(ArPhpLaravel::money2str(123, 'SAR', 'ar'))->toBe('مئة وثلاثة وعشرون ريالا');
+});
+
+it('translates arabic text to english', function () {
+    expect(ArPhpLaravel::translate('اهلا بالكل'))->toBe('Ahla Balkl');
+});
+
+it('detects positive and negative sentiment', function () {
+    expect(ArPhpLaravel::arSentiment('الخدمة ممتازة ورائعة جدا'))->toBe('Positive')
+        ->and(ArPhpLaravel::arSentiment('الخدمة سيئة جدا ومخيبة للآمال'))->toBe('Negative');
+});
+
+it('converts to indic digits, standardizes text, renders glyphs, and pluralizes', function () {
+    expect(ArPhpLaravel::int2indic(123))->toBe('&#1633;&#1634;&#1635;')
+        ->and(ArPhpLaravel::standard('السلام عليكم ، كيف حالك ؟'))->not->toBeEmpty()
+        ->and(ArPhpLaravel::utf8Glyphs('مرحبا'))->not->toBeEmpty()
+        ->and(ArPhpLaravel::plural('كتاب', 5, 'كتابان', 'كتب'))->toContain('5');
+});
+
+it('uses parameterized bindings in searchAr and blocks SQL injection', function () {
+    $payload = "فلسطين' OR 1=1; DROP TABLE posts; --";
+    $query = DB::table('posts')->searchAr($payload, 'content');
+
+    expect($query->toSql())
+        ->not->toContain('DROP TABLE')
+        ->not->toContain('1=1')
+        ->toContain('LIKE ? AND')
+        ->toContain('REGEXP ?')
+        ->and($query->getBindings())->not->toBeEmpty();
+});
+
+it('uses parameterized bindings in orderAr and blocks SQL injection', function () {
+    $payload = "فلسطين') THEN 1 ELSE 0 END); DROP TABLE posts; --";
+    $query = DB::table('posts')->orderAr($payload, 'content');
+
+    expect($query->toSql())
+        ->not->toContain('DROP TABLE')
+        ->toContain('CASE WHEN')
+        ->toContain('LIKE ? AND')
+        ->toContain('REGEXP ?')
+        ->and($query->getBindings())->not->toBeEmpty();
+});
+
+it('supports AND mode, quoted phrases, and multiple columns in searchAr', function () {
+    $query = DB::table('posts')->searchAr('"العالم العربي" فلسطين', 'title, content', 'AND');
+
+    expect($query->toSql())
+        ->toContain(') AND (')
+        ->toContain('"title" LIKE ? OR "content" LIKE ?')
+        ->and($query->getBindings())->toContain('العالم العربي');
+});
+
+it('ignores empty search strings in searchAr and orderAr', function () {
+    $query = DB::table('posts')->searchAr('   ', 'content')->orderAr('   ', 'content');
+
+    expect(strtolower($query->toSql()))
+        ->not->toContain('where')
+        ->not->toContain('order by');
+});
+
+it('rejects invalid column names in searchAr', function () {
+    DB::table('posts')->searchAr('فلسطين', 'content; DROP TABLE posts');
+})->throws(InvalidArgumentException::class);
+
+it('matches macro signature in the SearchAr trait', function () {
+    $model = new class extends Model
     {
-        return [ArPhpLaravelServiceProvider::class];
-    }
+        use SearchAr;
 
-    #[Test]
-    public function it_is_not_arabic_text(): void
+        protected $table = 'posts';
+    };
+
+    $query = $model->newQuery()->searchAr('فلسطين', 'content')->orderAr('فلسطين', 'content');
+
+    expect($query->toSql())
+        ->toContain('"content" LIKE ? AND "content" REGEXP ?')
+        ->toContain('order by')
+        ->and($query->getBindings())->not->toBeEmpty();
+
+    $scopedQuery = $model->scopeSearchAr($model->newQuery(), 'فلسطين', 'content');
+    expect($scopedQuery->toSql())->toContain('"content" LIKE ? AND "content" REGEXP ?');
+});
+
+it('transliterates between english and arabic', function () {
+    expect(ArPhpLaravel::en2ar('google'))->toBeString()->not->toBeEmpty()
+        ->and(ArPhpLaravel::ar2en('خالِد الشَمعَة'))->toBeString()->not->toBeEmpty();
+});
+
+it('parses arabic datetime strings with strtotime', function () {
+    $result = ArPhpLaravel::strtotime('الخميس القادم', strtotime('2026-01-01'), 'Y-m-d');
+
+    expect($result)->toMatch('/^\d{4}-\d{2}-\d{2}$/');
+});
+
+it('summarizes arabic text with arSummary', function () {
+    $text = 'اللغة العربية من أقدم اللغات الحية في العالم. يتحدث بها ملايين الناس في الشرق الأوسط وشمال أفريقيا. وهي لغة غنية بالمفردات والأدب والشعر.';
+    $summary = ArPhpLaravel::arSummary($text, 'العربية', 1, 0, 0);
+
+    expect($summary)->toBeString()->not->toBeEmpty();
+});
+
+it('resolves the package facade', function () {
+    expect(ArPhpLaravelFacade::isArabic('مرحبا'))->toBeTrue();
+});
+
+it('rejects empty field names in searchAr', function () {
+    DB::table('posts')->searchAr('فلسطين', ' , ');
+})->throws(InvalidArgumentException::class);
+
+it('skips punctuation-only tokens and supports custom query builders without grammar', function () {
+    $fakeQuery = new class
     {
-        $output = ArPhpLaravel::isArabic('Hello there');
+        public string $sql = '';
 
-        $this->assertFalse($output);
-    }
+        /** @var array<int, mixed> */
+        public array $bindings = [];
 
-    #[Test]
-    public function it_is_arabic_text(): void
-    {
-        $output = ArPhpLaravel::isArabic('مرحبا');
-
-        $this->assertTrue($output);
-    }
-
-    #[Test]
-    public function int2str_convert_number_to_text(): void
-    {
-        $output = ArPhpLaravel::int2str(123);
-
-        $this->assertSame('مئة وثلاثة وعشرون', $output);
-    }
-
-    #[Test]
-    public function int2str_respects_feminine_format_and_order_options(): void
-    {
-        $masculine = ArPhpLaravel::int2str(3, 1);
-        $feminine = ArPhpLaravel::int2str(3, 2);
-        $ordinal = ArPhpLaravel::int2str(3, 1, 1, 2);
-
-        $this->assertNotSame($masculine, $feminine);
-        $this->assertNotSame($masculine, $ordinal);
-    }
-
-    #[Test]
-    public function int2str_cant_convert_text_to_number(): void
-    {
-        $output = ArPhpLaravel::int2str('مئة و ثلاثة و عشرون');
-
-        $this->assertSame('', $output);
-    }
-
-    #[Test]
-    public function str2int_convert_text_to_number(): void
-    {
-        $output = ArPhpLaravel::str2int('مئة و ثلاثة و عشرون');
-
-        $this->assertSame(123, $output);
-    }
-
-    #[Test]
-    public function str2int_cant_convert_number_to_text(): void
-    {
-        $output = ArPhpLaravel::str2int(123);
-
-        $this->assertSame(0, $output);
-    }
-
-    #[Test]
-    public function check_is_not_female(): void
-    {
-        $output = ArPhpLaravel::isFemale('محمد');
-
-        $this->assertFalse($output);
-    }
-
-    #[Test]
-    public function check_is_female(): void
-    {
-        $output = ArPhpLaravel::isFemale('خديجة');
-
-        $this->assertTrue($output);
-    }
-
-    #[Test]
-    public function guess_gender_male(): void
-    {
-        $output = ArPhpLaravel::guessGender('محمد');
-
-        $this->assertSame('Male', $output);
-    }
-
-    #[Test]
-    public function guess_gender_female(): void
-    {
-        $output = ArPhpLaravel::guessGender('خديجة');
-
-        $this->assertSame('Female', $output);
-    }
-
-    #[Test]
-    public function it_convert_mony_to_text(): void
-    {
-        $output = ArPhpLaravel::money2str(123, 'SAR', 'ar');
-
-        $this->assertSame('مئة وثلاثة وعشرون ريالا', $output);
-    }
-
-    #[Test]
-    public function it_can_translate_text(): void
-    {
-        $output = ArPhpLaravel::translate('اهلا بالكل');
-
-        $this->assertSame('Ahla Balkl', $output);
-    }
-
-    #[Test]
-    public function it_can_detect_sentiment(): void
-    {
-        $positive = ArPhpLaravel::arSentiment('الخدمة ممتازة ورائعة جدا');
-        $negative = ArPhpLaravel::arSentiment('الخدمة سيئة جدا ومخيبة للآمال');
-
-        $this->assertSame('Positive', $positive);
-        $this->assertSame('Negative', $negative);
-    }
-
-    #[Test]
-    public function it_can_convert_to_indic_digits_and_standardize_and_pluralize(): void
-    {
-        $this->assertSame('&#1633;&#1634;&#1635;', ArPhpLaravel::int2indic(123));
-        $this->assertNotEmpty(ArPhpLaravel::standard('السلام عليكم ، كيف حالك ؟'));
-        $this->assertNotEmpty(ArPhpLaravel::utf8Glyphs('مرحبا'));
-        $this->assertStringContainsString('5', ArPhpLaravel::plural('كتاب', 5, 'كتابان', 'كتب'));
-    }
-
-    #[Test]
-    public function search_ar_uses_parameterized_bindings_and_blocks_sql_injection(): void
-    {
-        $payload = "فلسطين' OR 1=1; DROP TABLE posts; --";
-        $query = DB::table('posts')->searchAr($payload, 'content');
-
-        $sql = $query->toSql();
-        $bindings = $query->getBindings();
-
-        $this->assertStringNotContainsString('DROP TABLE', $sql);
-        $this->assertStringNotContainsString('1=1', $sql);
-        $this->assertStringContainsString('LIKE ? AND', $sql);
-        $this->assertStringContainsString('REGEXP ?', $sql);
-        $this->assertNotEmpty($bindings);
-    }
-
-    #[Test]
-    public function order_ar_uses_parameterized_bindings_and_blocks_sql_injection(): void
-    {
-        $payload = "فلسطين') THEN 1 ELSE 0 END); DROP TABLE posts; --";
-        $query = DB::table('posts')->orderAr($payload, 'content');
-
-        $sql = $query->toSql();
-        $bindings = $query->getBindings();
-
-        $this->assertStringNotContainsString('DROP TABLE', $sql);
-        $this->assertStringContainsString('CASE WHEN', $sql);
-        $this->assertStringContainsString('LIKE ? AND', $sql);
-        $this->assertStringContainsString('REGEXP ?', $sql);
-        $this->assertNotEmpty($bindings);
-    }
-
-    #[Test]
-    public function search_ar_supports_and_mode_quoted_phrases_and_multiple_columns(): void
-    {
-        $query = DB::table('posts')->searchAr('"العالم العربي" فلسطين', 'title, content', 'AND');
-
-        $sql = $query->toSql();
-        $bindings = $query->getBindings();
-
-        $this->assertStringContainsString(') AND (', $sql);
-        $this->assertStringContainsString('"title" LIKE ? OR "content" LIKE ?', $sql);
-        $this->assertContains('العالم العربي', $bindings);
-    }
-
-    #[Test]
-    public function search_ar_and_order_ar_ignore_empty_search(): void
-    {
-        $query = DB::table('posts')->searchAr('   ', 'content')->orderAr('   ', 'content');
-
-        $this->assertStringNotContainsString('where', strtolower($query->toSql()));
-        $this->assertStringNotContainsString('order by', strtolower($query->toSql()));
-    }
-
-    #[Test]
-    public function search_ar_rejects_invalid_column_names(): void
-    {
-        $this->expectException(InvalidArgumentException::class);
-
-        DB::table('posts')->searchAr('فلسطين', 'content; DROP TABLE posts');
-    }
-
-    #[Test]
-    public function search_ar_trait_matches_macro_signature(): void
-    {
-        $model = new class extends Model
+        /** @param array<int, mixed> $bindings */
+        public function whereRaw(string $sql, array $bindings = []): static
         {
-            use SearchAr;
+            $this->sql = $sql;
+            $this->bindings = $bindings;
 
-            protected $table = 'posts';
-        };
+            return $this;
+        }
+    };
 
-        $query = $model->newQuery()->searchAr('فلسطين', 'content');
+    Macroables::setSearchWheres($fakeQuery, 'فلسطين !!!', 'content');
 
-        $this->assertStringContainsString('"content" LIKE ? AND "content" REGEXP ?', $query->toSql());
-        $this->assertNotEmpty($query->getBindings());
-    }
-}
+    expect($fakeQuery->sql)->toContain('content LIKE ? AND content REGEXP ?')
+        ->and($fakeQuery->bindings)->toHaveCount(2);
+});
